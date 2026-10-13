@@ -13,9 +13,12 @@ Local server for Nimbus -- AI Predictive Weather Analysis.
 - GET  /api/forecast            rainfall (mm) for a place on any date, via
                                 weather.chatbot.get_weather -- observed data for a
                                 date already in the historical record, otherwise a
-                                forecast (a genuine short-range ML forecast within
-                                ~2 weeks of the last available data, a climatology-
-                                based estimate beyond that).
+                                forecast (a live Open-Meteo forecast with temperature,
+                                humidity, wind etc. within the next 16 days, else the
+                                local ML/climatology rainfall estimate).
+- GET  /api/outlook             day-by-day weather prediction for a place ('days' 1-16,
+                                optional 'start_date') plus an analysis summary vs. the
+                                place's normal, via weather.live_forecast.
 - GET  /api/nowcast              predicts tomorrow's mean rainfall (mm) per macro-region
                                 of India from the most recent downloaded satellite image,
                                 via weather.nowcast_model's CNN.
@@ -30,12 +33,14 @@ Local server for Nimbus -- AI Predictive Weather Analysis.
                                 given the running conversation and an optional
                                 'model' override.
 """
+import json
 import os
 import re
 import tempfile
+from functools import lru_cache
 from pathlib import Path
 
-from flask import Flask, jsonify, request, send_from_directory
+from flask import Flask, Response, jsonify, request, send_from_directory
 
 from weather import chatbot
 from weather.nc_convert import NcFormatError, build_payload, save_uploaded_nc
@@ -49,6 +54,7 @@ MAP_PAGE = "weather_map.html"
 
 app = Flask(__name__, static_folder=None)
 app.config["MAX_CONTENT_LENGTH"] = 200 * 1024 * 1024  # 200 MB upload cap
+app.json.compact = True  # debug=True would otherwise pretty-print every response
 
 YEAR_RE = re.compile(r"(19|20)\d{2}")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -74,6 +80,14 @@ def api_years():
     return jsonify({"years": sorted(years)})
 
 
+@lru_cache(maxsize=3)
+def _year_payload_json(nc_path, mtime):
+    # Compact JSON (~7 MB) rather than jsonify's debug-mode pretty-print (~20 MB),
+    # cached so switching back to a recent year is instant. mtime is part of the
+    # key so a re-uploaded file for the same year isn't served stale.
+    return json.dumps(build_payload(nc_path), separators=(",", ":"))
+
+
 @app.route("/api/year/<int:year>")
 def api_year(year):
     nc_path = _find_nc_for_year(year)
@@ -81,14 +95,14 @@ def api_year(year):
         return jsonify({"error": f"No local .nc file found for {year}."}), 404
 
     try:
-        payload = build_payload(str(nc_path))
+        body = _year_payload_json(str(nc_path), nc_path.stat().st_mtime)
     except NcFormatError as e:
         return jsonify({"error": str(e)}), 400
     except Exception:
         app.logger.exception("Failed to load %s", nc_path)
         return jsonify({"error": "Could not read that file."}), 500
 
-    return jsonify(payload)
+    return Response(body, mimetype="application/json")
 
 
 @app.route("/api/satellite/<date_str>")
@@ -112,6 +126,20 @@ def api_forecast():
         return jsonify({"error": "Expected 'place' and 'date' query params."}), 400
 
     result = chatbot.get_weather(place, date_str)
+    if "error" in result:
+        return jsonify(result), 400
+    return jsonify(result)
+
+
+@app.route("/api/outlook")
+def api_outlook():
+    place = request.args.get("place", "")
+    days = request.args.get("days", default=7, type=int)
+    start_date = request.args.get("start_date") or None
+    if not place:
+        return jsonify({"error": "Expected a 'place' query param."}), 400
+
+    result = chatbot.get_weather_forecast(place, start_date, days)
     if "error" in result:
         return jsonify(result), 400
     return jsonify(result)

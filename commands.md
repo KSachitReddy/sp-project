@@ -127,13 +127,28 @@ train on a stronger machine and copy the `models/` folder over instead
 
 ### `nimbus forecast`
 
-Rainfall in mm for a place and date — observed if the date's in the
-2018–2025 historical record, a real short-range ML forecast within ~2 weeks
-past that, or an explicitly-labeled climatology estimate beyond that.
+Weather for a place and date — observed rainfall if the date's in the
+2018–2025 historical record; a live forecast (rain, chance of rain,
+temperature, humidity, wind, alerts, compared with the usual for that time
+of year) within the next 16 days; an explicitly-labeled climatology estimate
+beyond that (or when offline).
 
 ```bash
 uv run nimbus forecast --place Mumbai --date 2026-09-01
 uv run nimbus forecast --place Kerala --date 2023-08-15   # historical -- returns observed data
+```
+
+### `nimbus outlook`
+
+Day-by-day weather prediction for the coming days (up to 16) plus an
+analysis summary: total rain, rainy days, rain vs. normal, temperature trend
+and alerts. Needs internet (Open-Meteo, no key); falls back to a cached or
+local rainfall-only outlook when offline.
+
+```bash
+uv run nimbus outlook --place Mumbai                 # next 7 days
+uv run nimbus outlook --place Kerala --days 14
+uv run nimbus outlook --place Delhi --start 2026-10-12 --days 3 --json
 ```
 
 ### `nimbus analyse`

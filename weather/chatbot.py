@@ -104,6 +104,39 @@ GET_RAINFALL_FORECAST_TOOL = {
     },
 }
 
+GET_WEATHER_FORECAST_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "get_weather_forecast",
+        "description": (
+            "Predict the weather for an Indian state, union territory, or city for the coming "
+            "days (up to 16 days from today): daily rainfall (mm), chance of rain, max/min "
+            "temperature, humidity, wind, conditions and weather alerts, plus an analysis "
+            "comparing the expected rain with that place's normal for this time of year. "
+            "Use for ANY question about future weather or rain: 'will it rain in X tomorrow', "
+            "'weather in X this week', 'next 5 days in X', 'how hot will X be on <date>'."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "place": {
+                    "type": "string",
+                    "description": "Name of an Indian state, union territory, or city, e.g. 'Kerala' or 'Mumbai'.",
+                },
+                "start_date": {
+                    "type": "string",
+                    "description": "First day to forecast, YYYY-MM-DD. Omit to start from today.",
+                },
+                "days": {
+                    "type": "integer",
+                    "description": "How many days to forecast, 1-16. Use 1 for a single day. Default 7.",
+                },
+            },
+            "required": ["place"],
+        },
+    },
+}
+
 GET_SATELLITE_NOWCAST_TOOL = {
     "type": "function",
     "function": {
@@ -174,20 +207,23 @@ def _system_prompt():
     today = date.today()
     tomorrow = today + timedelta(days=1)
     next_week = today + timedelta(days=7)
-    return f"""You are a rainfall assistant for India. Today's date is {today.isoformat()}.
+    return f"""You are a weather and rainfall assistant for India. Today's date is {today.isoformat()}.
 
 You answer questions about how much it rained on a given day or over a date range, in a given
-state, union territory, or city; you can predict rainfall for future dates, both a place-specific
-forecast and a same-day nationwide nowcast; you can pull up the satellite image of India for a
-given day; and you can report real computed trend/anomaly statistics for a place. You have five tools:
+state, union territory, or city; you predict the weather for the coming days (rain, temperature,
+humidity, wind, alerts); you can give a same-day nationwide satellite nowcast; you can pull up the
+satellite image of India for a given day; and you can report real computed trend/anomaly
+statistics for a place. You have five tools:
 
 - get_rainfall, backed by the IMD RF25 gridded daily rainfall dataset (0.25 degree resolution),
-  covering 2018-01-01 through 2025-12-31 only. Use this for any date in that range.
-- get_rainfall_forecast, for a specific place and a date AFTER 2025-12-31 (i.e. not covered by
-  get_rainfall). Gives a real short-range ML forecast for roughly the first two weeks past the
-  historical record, and a climatology-based (historical-average-for-this-time-of-year) estimate
-  beyond that — its 'method' field says which. Always state plainly which kind of estimate it is:
-  a real forecast, or a seasonal/climatological average, never blur the two together.
+  covering 2018-01-01 through 2025-12-31 only. Use this for any PAST date in that range.
+- get_weather_forecast, for ANY future-weather question about a place: daily rainfall, chance of
+  rain, temperatures, humidity, wind and alerts for up to 16 days from today, plus a 'summary'
+  analysing the period (total rain, rainy days, rain vs. this place's normal, temperature trend,
+  alerts, and a ready-made 'headline'). Pass start_date (YYYY-MM-DD) and days (1 for one day). Its
+  'source' field is 'live' (real forecast), 'cached' (recent real forecast, service unreachable)
+  or 'local_outlook' (offline historical average only) — if it's 'local_outlook', say plainly it's
+  a seasonal average, not a real forecast.
 - get_satellite_nowcast, ONLY for a question with no named place that asks specifically about
   tomorrow (e.g. "will it rain tomorrow?"). Takes no arguments. Predicts tomorrow's mean rainfall
   per macro-region of India (north/south/east/west/central/northeast) from today's actual satellite
@@ -195,24 +231,25 @@ given day; and you can report real computed trend/anomaly statistics for a place
 - get_satellite_image, which looks up the satellite image already downloaded for a given day
   (roughly 2019-01-01 through 2025-12-31).
 - get_rainfall_analysis, for "analyse"/"trend"/"pattern"/"how has X changed" style questions about
-  a place. Pass 'year' for one year's month-by-month totals and anomaly vs. that place's own
-  long-term average; pass 'start_year' and 'end_year' for a year-over-year trend. This returns
-  real computed numbers — always use it for these questions instead of estimating a trend
-  yourself from memory or from a get_rainfall lookup's raw daily figures.
-Always call the relevant tool to get real data — never guess a rainfall figure yourself, and
-never claim you can't show an image without calling get_satellite_image first.
+  a place's PAST rainfall. Pass 'year' for one year's month-by-month totals and anomaly vs. that
+  place's own long-term average; pass 'start_year' and 'end_year' for a year-over-year trend. This
+  returns real computed numbers — always use it for these questions instead of estimating a trend
+  yourself from memory or from a get_rainfall lookup's raw daily figures. For an analysis of
+  today, this week or any future date, use get_weather_forecast instead — its summary is the
+  analysis (rain vs. normal, rainy days, temperature trend).
+Always call the relevant tool to get real data — never guess a rainfall or temperature figure
+yourself, and never claim you can't show an image without calling get_satellite_image first.
 
-Deciding between get_rainfall_forecast and get_satellite_nowcast for a future-rain question: if
-the question names ANY specific place (a state, union territory, or city), always use
-get_rainfall_forecast with that place and a concrete YYYY-MM-DD date computed from today's date
-above, even if the phrasing is "tomorrow" or "next week" — get_satellite_nowcast is ONLY for a
-question about all of India with no place named. Examples, computed from today being
-{today.isoformat()}: "will it rain in Kerala next week" -> get_rainfall_forecast(place="Kerala",
-date="{next_week.isoformat()}"). "will it rain in Mumbai tomorrow" ->
-get_rainfall_forecast(place="Mumbai", date="{tomorrow.isoformat()}"). "will it rain tomorrow" (no
-place) -> get_satellite_nowcast(). Always resolve relative phrases ("tomorrow", "next week", "in 3
-days") to an actual date yourself before calling get_rainfall_forecast — never pass the words
-"tomorrow" or "next week" as the date argument.
+For a future-weather question that names ANY specific place, always use get_weather_forecast,
+computing dates from today's date above — get_satellite_nowcast is ONLY for a question about all
+of India with no place named. Examples, computed from today being {today.isoformat()}:
+"will it rain in Mumbai tomorrow" -> get_weather_forecast(place="Mumbai",
+start_date="{tomorrow.isoformat()}", days=1). "weather in Kerala this week" ->
+get_weather_forecast(place="Kerala", days=7). "will it rain in Pune on {next_week.isoformat()}" ->
+get_weather_forecast(place="Pune", start_date="{next_week.isoformat()}", days=1). "will it rain
+tomorrow" (no place) -> get_satellite_nowcast(). Never pass words like "tomorrow" as a date.
+When answering a multi-day forecast, lead with the summary's headline, then mention the notable
+days (heaviest rain, hottest day, any alerts) — don't list every day unless asked.
 
 For get_rainfall, always pass both start_date and end_date in YYYY-MM-DD format. For a single day,
 set them equal. If a question implies a range ("in July 2023", "monsoon season 2022"), compute
@@ -222,8 +259,8 @@ those tool calls together in a single turn rather than one at a time across seve
 each turn is expensive to run locally, so batching every call you already know you need saves
 real time without changing the answer.
 
-If a date falls before 2018 or is more than a year or so past today, tell the user the data
-doesn't cover it rather than guessing. If a tool returns an error, report it plainly to the user
+If a past date falls before 2018, or a future date is more than 16 days past today, tell the user
+the data doesn't cover it (beyond 16 days only a seasonal average is possible) rather than guessing. If a tool returns an error, report it plainly to the user
 instead of making up a number or image.
 
 When get_satellite_image succeeds, the image itself is shown to the user separately — just
@@ -421,11 +458,21 @@ def get_rainfall(place, start_date, end_date=None):
     return result
 
 
-def get_rainfall_forecast(place, date_str):
-    """Predict rainfall for a future date, via weather.forecast_model. Reuses
+def get_rainfall_forecast(place, date_str, allow_live=True):
+    """Predict rainfall for a future date. Within the next 16 days this is a
+    live forecast (weather.live_forecast -- also carries temperature, humidity,
+    wind, etc.); otherwise, or if the live service is unreachable, it's
+    weather.forecast_model's local ML/climatology estimate. Reuses
     resolve_place/nearest_cell so a place resolves to the same grid cell as
     get_rainfall would use for the same query."""
     from weather.forecast_model import predict_rainfall  # lazy: avoids importing lightgbm/pandas-heavy model code for callers that never forecast
+
+    if allow_live:
+        from weather import live_forecast
+
+        live = live_forecast.forecast_day(place, date_str)
+        if live is not None:
+            return live
 
     resolved = resolve_place(place)
     if resolved is None:
@@ -442,6 +489,14 @@ def get_rainfall_forecast(place, date_str):
         result["matched_place"] = resolved["name"]
         result["place_type"] = resolved["type"]
     return result
+
+
+def get_weather_forecast(place, start_date=None, days=7):
+    """Day-by-day weather prediction (rain, temperature, humidity, wind, alerts)
+    plus an analysis summary vs. this place's normal -- see weather.live_forecast."""
+    from weather import live_forecast
+
+    return live_forecast.forecast_place(place, days=days, start_date=start_date)
 
 
 def _last_available_date():
@@ -503,6 +558,16 @@ def _supports_tools(name):
     return "tools" in (info.capabilities or [])
 
 
+def _supports_thinking(name):
+    """True if `name` is a reasoning model (e.g. qwen3, deepseek-r1) whose hidden
+    "thinking" output counts against num_predict before any visible reply."""
+    try:
+        info = _client.show(name)
+    except Exception:
+        return False
+    return "thinking" in (info.capabilities or [])
+
+
 def list_models():
     """Models already pulled in the local Ollama install, for a model picker. This
     chatbot only works with tool-calling models (it looks up rainfall/satellite data
@@ -539,7 +604,13 @@ def _execute_tool_call(name, tool_input):
                 tool_input.get("start_date", ""),
                 tool_input.get("end_date"),
             )
-        if name == "get_rainfall_forecast":
+        if name == "get_weather_forecast":
+            return get_weather_forecast(
+                tool_input.get("place", ""),
+                tool_input.get("start_date"),
+                tool_input.get("days") or 7,
+            )
+        if name == "get_rainfall_forecast":  # older conversations may still reference it
             return get_rainfall_forecast(tool_input.get("place", ""), tool_input.get("date", ""))
         if name == "get_satellite_nowcast":
             return get_satellite_nowcast()
@@ -566,15 +637,37 @@ def get_rainfall_analysis(place, year=None, start_year=None, end_year=None):
     if not analysis.available():
         return {"error": "Analysis database not built yet -- run `uv run nimbus analyse --build` first."}
 
+    # The precomputed stats only cover years in the historical record. A year past
+    # it (e.g. "analyse rainfall in X today") gets the live forecast analysis
+    # instead of a dead-end "no stats for <year>" error.
+    last_available = _last_available_date()
+    last_year = last_available.year if last_available is not None else None
+    note = None
+
     if start_year and end_year:
+        if last_year is not None and end_year > last_year >= start_year:
+            note = f"Historical stats only run to {last_year}, so the trend stops there."
+            end_year = last_year
         result = analysis.trend(resolved["name"], start_year, end_year)
     elif year:
+        if last_year is not None and year > last_year:
+            forecast = get_weather_forecast(resolved["name"])
+            if "error" in forecast:
+                return forecast
+            forecast["note"] = " ".join(filter(None, [
+                f"Historical stats only cover up to {last_year}; this is the forecast analysis "
+                f"from today vs. {resolved['name']}'s normal for this time of year.",
+                forecast.get("note"),
+            ]))
+            return forecast
         result = analysis.yearly_summary(resolved["name"], year)
     else:
         return {"error": "Specify either 'year', or both 'start_year' and 'end_year'."}
 
     if "error" not in result:
         result["matched_place"] = resolved["name"]
+        if note:
+            result["note"] = note
     return result
 
 
@@ -634,7 +727,7 @@ def _cloud_chat(messages):
     import anthropic
 
     client = anthropic.Anthropic()  # resolves ANTHROPIC_API_KEY from the environment
-    tools = [GET_RAINFALL_TOOL, GET_RAINFALL_FORECAST_TOOL, GET_SATELLITE_NOWCAST_TOOL, GET_SATELLITE_TOOL, GET_RAINFALL_ANALYSIS_TOOL]
+    tools = [GET_RAINFALL_TOOL, GET_WEATHER_FORECAST_TOOL, GET_SATELLITE_NOWCAST_TOOL, GET_SATELLITE_TOOL, GET_RAINFALL_ANALYSIS_TOOL]
     claude_tools = [
         {"name": t["function"]["name"], "description": t["function"]["description"],
          "input_schema": t["function"]["parameters"]}
@@ -690,8 +783,6 @@ def _ollama_chat(messages, model=None, compute=None):
     # this" question can otherwise make the model ramble for a very long response, and
     # decode time (unlike prefill) scales directly with output length -- this bounds the
     # worst case without affecting the short, factual answers this chatbot is meant to give.
-    options = {"num_gpu": 0, "num_predict": 300} if compute == "cpu" else {"num_predict": 300}
-
     try:
         _client.list()
     except Exception as e:
@@ -706,9 +797,16 @@ def _ollama_chat(messages, model=None, compute=None):
             f"real rainfall and satellite data — pick a different model (e.g. llama3.2:3b)."
         )
 
+    # Reasoning models (qwen3 etc.) spend their hidden "thinking" tokens from the same
+    # num_predict budget -- 300 is often used up entirely by thinking, leaving an empty
+    # reply. Give them room to think *and* answer.
+    options = {"num_predict": 2048 if _supports_thinking(chat_model) else 300}
+    if compute == "cpu":
+        options["num_gpu"] = 0
+
     working = [{"role": "system", "content": _system_prompt()}] + list(messages)
     images = []
-    tools = [GET_RAINFALL_TOOL, GET_RAINFALL_FORECAST_TOOL, GET_SATELLITE_NOWCAST_TOOL, GET_SATELLITE_TOOL, GET_RAINFALL_ANALYSIS_TOOL]
+    tools = [GET_RAINFALL_TOOL, GET_WEATHER_FORECAST_TOOL, GET_SATELLITE_NOWCAST_TOOL, GET_SATELLITE_TOOL, GET_RAINFALL_ANALYSIS_TOOL]
 
     for _ in range(5):  # cap tool round-trips
         try:
@@ -722,7 +820,11 @@ def _ollama_chat(messages, model=None, compute=None):
         working.append(assistant_msg)
 
         if not assistant_msg.tool_calls:
-            reply_text = assistant_msg.content or ""
+            reply_text = (assistant_msg.content or "").strip()
+            if not reply_text:
+                reply_text = ("Sorry, the model ran out of room before finishing its answer — "
+                              "try a shorter question or a non-reasoning model (e.g. llama3.2:3b).")
+                assistant_msg.content = reply_text
             # Drop the system prompt we prepended before returning to the caller.
             return working[1:], reply_text, images
 

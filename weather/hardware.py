@@ -71,6 +71,14 @@ def _has_avx2():
                 return "avx2" in out.stdout.lower()
         except Exception:
             pass
+    if platform.system() == "Windows":
+        # PF_AVX2_INSTRUCTIONS_AVAILABLE (40) -- recognized on Windows 10+; older
+        # versions report False for unknown feature IDs, which errs on the safe side.
+        try:
+            import ctypes
+            return bool(ctypes.windll.kernel32.IsProcessorFeaturePresent(40))
+        except Exception:
+            pass
     return None
 
 

@@ -509,6 +509,29 @@
   }
   .forecast-result.is-error{ color: var(--ink); font-weight: 600; }
   .forecast-result.is-ok{ color: var(--ink-secondary); }
+  .forecast-actions{ display: flex; gap: 8px; }
+  .forecast-actions .forecast-send{ flex: 1; }
+  .outlook{ display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+  .outlook:empty{ display: none; }
+  .outlook-day{
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 2px 8px;
+    padding: 8px 10px;
+    border: 1px solid var(--hairline);
+    border-radius: 8px;
+    background: var(--surface-raised);
+    font-size: 11.5px;
+    color: var(--ink-secondary);
+  }
+  .outlook-day b{ color: var(--ink); font-weight: 600; }
+  .outlook-day .od-temp{ text-align: right; font-family: var(--font-mono); color: var(--ink); }
+  .outlook-day .od-rain{ font-family: var(--font-mono); }
+  .outlook-day .od-bar{
+    grid-column: 1 / -1; height: 3px; border-radius: 2px; background: var(--accent-soft); overflow: hidden;
+  }
+  .outlook-day .od-bar i{ display: block; height: 100%; background: var(--accent); }
+  .outlook-day .od-alert{ grid-column: 1 / -1; color: var(--ink); font-weight: 600; }
 
   /* ---------- Chat panel ---------- */
   .chat-card{ display: flex; flex-direction: column; }
@@ -871,13 +894,17 @@
       </div>
 
       <div class="panel-card">
-        <h2>Predict Rainfall</h2>
+        <h2>Predict Weather</h2>
         <form class="forecast-form" id="forecastForm">
           <input type="text" class="chat-input" id="forecastPlace" placeholder="Place (e.g. Mumbai)" autocomplete="off" />
           <input type="date" class="chat-input" id="forecastDate" />
-          <button class="chat-send forecast-send" id="forecastSend" type="submit">Predict</button>
+          <div class="forecast-actions">
+            <button class="chat-send forecast-send" id="forecastSend" type="submit">Predict day</button>
+            <button class="chat-send forecast-send" id="forecastOutlook" type="button">Next 7 days</button>
+          </div>
         </form>
-        <p class="forecast-result" id="forecastResult">Pick a place and date — past dates (2018–2025) show what actually happened, later dates show a forecast.</p>
+        <p class="forecast-result" id="forecastResult">Pick a place and date — past dates (2018–2025) show what actually happened; the next 16 days show a live forecast (rain, temperature, humidity, wind) compared with the usual for that time of year.</p>
+        <div class="outlook" id="forecastOutlookList"></div>
       </div>
 
       <div class="panel-card chat-card">
@@ -1884,15 +1911,67 @@
   var placeInput = document.getElementById('forecastPlace');
   var dateInput = document.getElementById('forecastDate');
   var sendBtn = document.getElementById('forecastSend');
+  var outlookBtn = document.getElementById('forecastOutlook');
   var result = document.getElementById('forecastResult');
+  var list = document.getElementById('forecastOutlookList');
 
   function setResult(text, kind){
     result.textContent = text;
     result.className = 'forecast-result' + (kind ? ' is-' + kind : '');
   }
 
+  function el(tag, cls, text){
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+
+  function dayLabel(iso){
+    var d = new Date(iso + 'T00:00:00');
+    return d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+  }
+
+  function dayCard(d, maxRain){
+    var card = el('div', 'outlook-day');
+    var left = el('div');
+    left.appendChild(el('b', null, dayLabel(d.date)));
+    left.appendChild(document.createTextNode(' · ' + (d.condition || d.rain_category)));
+    card.appendChild(left);
+    card.appendChild(el('div', 'od-temp', d.temp_max_c != null ? Math.round(d.temp_min_c) + '–' + Math.round(d.temp_max_c) + '°C' : ''));
+    var rain = d.rain_mm + ' mm' + (d.rain_chance_pct != null ? ' · ' + d.rain_chance_pct + '% chance' : '');
+    if (d.vs_normal) rain += ' · ' + d.vs_normal;
+    card.appendChild(el('div', 'od-rain', rain));
+    card.appendChild(el('div', 'od-temp', d.humidity_pct != null ? d.humidity_pct + '% RH' : ''));
+    var bar = el('div', 'od-bar'), fill = el('i');
+    fill.style.width = (maxRain > 0 ? Math.min(100, 100 * d.rain_mm / maxRain) : 0) + '%';
+    bar.appendChild(fill);
+    card.appendChild(bar);
+    if (d.alerts && d.alerts.length) card.appendChild(el('div', 'od-alert', 'Alert: ' + d.alerts.join(', ')));
+    return card;
+  }
+
+  function renderOutlook(data){
+    list.textContent = '';
+    var text = data.summary.headline;
+    if (data.note) text += '\n' + data.note;
+    setResult(text, 'ok');
+    var maxRain = Math.max.apply(null, data.days.map(function(d){ return d.rain_mm; }).concat([1]));
+    data.days.forEach(function(d){ list.appendChild(dayCard(d, maxRain)); });
+  }
+
   function render(data){
-    if ('predicted_mm' in data){
+    list.textContent = '';
+    if (data.method === 'live_forecast' || data.method === 'cached_live_forecast'){
+      var lines = [data.matched_place + ', ' + data.target_date + ': ' + data.condition];
+      lines.push(data.temp_min_c + '–' + data.temp_max_c + ' °C (feels like ' + data.feels_like_max_c + ' °C), humidity ' + data.humidity_pct + '%');
+      lines.push('Rain: ' + data.predicted_mm + ' mm, ' + data.rain_chance_pct + '% chance — ' + data.rain_category.toLowerCase());
+      if (data.normal_rain_mm != null) lines.push('Usually ' + data.normal_rain_mm + ' mm this time of year (' + data.vs_normal + ')');
+      lines.push('Wind up to ' + data.wind_max_kmh + ' km/h, gusts ' + data.wind_gust_kmh + ' km/h · UV ' + data.uv_index);
+      if (data.alerts && data.alerts.length) lines.push('Alert: ' + data.alerts.join(', '));
+      if (data.note) lines.push(data.note);
+      setResult(lines.join('\n'), 'ok');
+    } else if ('predicted_mm' in data){
       var method = data.method === 'ml_short_range' ? 'short-range ML forecast' : 'climatological average';
       var text = data.matched_place + ', ' + data.target_date + ': ' + data.predicted_mm + ' mm (' + method + ')';
       if (data.note) text += '\n' + data.note;
@@ -1903,26 +1982,18 @@
     }
   }
 
-  form.addEventListener('submit', function(e){
-    e.preventDefault();
-    var place = placeInput.value.trim();
-    var date = dateInput.value;
-    if (!place || !date){
-      setResult('Enter both a place and a date.', 'error');
-      return;
-    }
-
-    sendBtn.disabled = true;
-    setResult('Looking up ' + place + ', ' + date + '…');
-
-    fetch('/api/forecast?place=' + encodeURIComponent(place) + '&date=' + encodeURIComponent(date))
+  function request(url, label, onData){
+    sendBtn.disabled = outlookBtn.disabled = true;
+    list.textContent = '';
+    setResult('Looking up ' + label + '…');
+    fetch(url)
       .then(function(res){ return res.json().then(function(data){ return { ok: res.ok, data: data }; }); })
       .then(function(r){
         if (!r.ok){
           setResult(r.data.error || 'Something went wrong.', 'error');
           return;
         }
-        render(r.data);
+        onData(r.data);
       })
       .catch(function(err){
         var msg = (window.location.protocol === 'file:')
@@ -1931,8 +2002,30 @@
         setResult(msg, 'error');
       })
       .finally(function(){
-        sendBtn.disabled = false;
+        sendBtn.disabled = outlookBtn.disabled = false;
       });
+  }
+
+  form.addEventListener('submit', function(e){
+    e.preventDefault();
+    var place = placeInput.value.trim();
+    var date = dateInput.value;
+    if (!place || !date){
+      setResult('Enter both a place and a date.', 'error');
+      return;
+    }
+    request('/api/forecast?place=' + encodeURIComponent(place) + '&date=' + encodeURIComponent(date),
+            place + ', ' + date, render);
+  });
+
+  outlookBtn.addEventListener('click', function(){
+    var place = placeInput.value.trim();
+    if (!place){
+      setResult('Enter a place first.', 'error');
+      return;
+    }
+    request('/api/outlook?place=' + encodeURIComponent(place) + '&days=7',
+            'the next 7 days in ' + place, renderOutlook);
   });
 })();
 </script>

@@ -3,3 +3,4 @@ __pycache__/
 *.pyc
 data/satellite/
 data/parameters/era5/
+data/forecast/live_cache/

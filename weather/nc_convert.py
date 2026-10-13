@@ -82,16 +82,17 @@ def _extract(nc_path):
 
 
 def _payload_from_extract(g):
-    rf_cells = g["rf_cells"]
-    cells = [[round(float(la), 2), round(float(lo), 2)] for la, lo in zip(g["cell_lats"], g["cell_lons"])]
+    rf_cells = g["rf_cells"].astype(np.float64)
+    cells = np.column_stack([np.round(g["cell_lats"], 2), np.round(g["cell_lons"], 2)]).tolist()
 
-    rainfall_by_day = []
-    daily_avg = []
-    for d in range(g["n_days"]):
-        day_vals = rf_cells[d]
-        row = [None if np.isnan(v) else round(float(v), 1) for v in day_vals]
-        rainfall_by_day.append(row)
-        daily_avg.append(round(float(np.nanmean(day_vals)), 2))
+    # Vectorised: ~1.8M values per year, so a per-value Python loop is slow.
+    rounded = np.round(rf_cells, 1)
+    nan_mask = np.isnan(rounded)
+    if nan_mask.any():
+        rounded = rounded.astype(object)
+        rounded[nan_mask] = None
+    rainfall_by_day = rounded.tolist()
+    daily_avg = np.round(np.nanmean(rf_cells, axis=1), 2).tolist()
 
     return {
         "meta": {

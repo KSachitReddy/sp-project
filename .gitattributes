@@ -1,0 +1,3 @@
+# LightGBM's model loader can't parse CRLF line endings -- keep these LF even
+# on Windows clones with core.autocrlf=true, or forecast/thermal-estimate crash.
+models/*.txt text eol=lf

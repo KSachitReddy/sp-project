@@ -86,7 +86,8 @@ with every option and example: **[commands.md](commands.md)**.
 | `download` | Downloads NASA GIBS satellite imagery (resumable, live progress bar). |
 | `params` | Downloads elevation + ENSO/IOD/MJO climate indices (no account needed) -- see "Weather-prediction parameters" below. |
 | `train` | Trains the rainfall forecaster and/or satellite nowcaster, printing backtested accuracy. |
-| `forecast --place X --date Y` | Rainfall in mm for a place/date -- observed, a real short-range forecast, or an honest climatology estimate, depending how far out. |
+| `forecast --place X --date Y` | Weather for a place/date -- observed rainfall for past dates, a live forecast (rain, temperature, humidity, wind) within the next 16 days, or an honest climatology estimate beyond that. |
+| `outlook --place X --days N` | Day-by-day weather prediction for the next N (≤16) days, with analysis vs. the place's normal and alerts. |
 | `analyse` | Real computed trend/anomaly statistics (SQLite-backed) -- `--build` to precompute, then `--place X --year Y` or `--place X --trend START END`. |
 | `image --date Y` | Views a downloaded satellite image (prints the path, opens it in your default viewer). |
 | `nowcast` | Runs the satellite CNN directly -- tomorrow's predicted rainfall per macro-region. |
@@ -187,7 +188,29 @@ through an LLM.
 
 ## Forecasting
 
-Two predictive models, both trained on CPU (no GPU required):
+**Next 16 days — live weather prediction** (`weather/live_forecast.py`).
+IMD's rainfall record lags real time by about a year, so the local model on
+its own can't forecast "the next few days". For any date in the next 16 days
+the app fetches a real forecast from [Open-Meteo](https://open-meteo.com)
+(free, no API key): daily rain (mm) and chance of rain, max/min and feels-like
+temperature, humidity, wind/gusts, UV and conditions. Each day is then
+analysed against the place's own normal for that time of year (from
+`models/climatology.csv`) — "above/below/near normal" — and flagged for
+alerts (heavy rain by IMD's categories, heat ≥ 40 °C, gusts ≥ 60 km/h,
+thunderstorms). A summary gives total rain, rainy days, rain vs. normal %,
+the temperature trend and a one-line headline.
+
+- `uv run nimbus outlook --place Mumbai --days 7` (`--json` for everything)
+- `GET /api/outlook?place=Mumbai&days=7[&start_date=YYYY-MM-DD]`
+- the map page's **Predict Weather → Next 7 days** button
+- the chatbot: "weather in Kerala this week", "will it rain in Pune tomorrow"
+
+If Open-Meteo is unreachable, the last forecast for that place (if under
+48 h old, cached in `data/forecast/live_cache/`) is used; otherwise it falls
+back to the local model's rainfall outlook below, clearly labeled. Dates
+more than 16 days out always use the local model.
+
+Two local predictive models, both trained on CPU (no GPU required):
 
 - **Rainfall forecaster** (`weather/forecast_model.py`) — a LightGBM model
   predicting rainfall (mm) for a place + future date, using lat/lon,

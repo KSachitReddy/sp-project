@@ -9,6 +9,7 @@ Unified CLI for Nimbus -- AI Predictive Weather Analysis.
     uv run nimbus train                                 # train both models
     uv run nimbus train --model rainfall
     uv run nimbus forecast --place Mumbai --date 2026-08-25
+    uv run nimbus outlook --place Mumbai --days 7        # live day-by-day weather prediction + analysis
     uv run nimbus analyse --build                       # precompute real trend/anomaly stats
     uv run nimbus analyse --place Kerala --year 2023
     uv run nimbus image --date 2023-08-15               # view a downloaded satellite image
@@ -212,11 +213,35 @@ def forecast(place, date_str):
         click.echo(f"Error: {result['error']}", err=True)
         raise SystemExit(1)
 
-    if "predicted_mm" in result:
+    if result.get("method") in ("live_forecast", "cached_live_forecast"):
+        from weather.fast_intent import _format_day
+
+        click.echo(f"{result['matched_place']}, " + _format_day(dict(result, date=result["target_date"], rain_mm=result["predicted_mm"])))
+        if result.get("vs_normal"):
+            click.echo(f"  {result['vs_normal']} for this time of year (usually {result['normal_rain_mm']} mm)")
+    elif "predicted_mm" in result:
         caveat = "  (rough estimate -- might not be accurate)" if result["method"] == "climatology_outlook" else ""
         click.echo(f"{result['matched_place']}, {result['target_date']}: {result['predicted_mm']} mm{caveat}")
     else:
         click.echo(f"{result['matched_place']}, {result['start_date']}: {result['total_rainfall_mm']} mm")
+
+
+@cli.command()
+@click.option("--place", required=True, help="An Indian state, union territory, or city, e.g. 'Kerala'.")
+@click.option("--days", default=7, show_default=True, type=click.IntRange(1, 16), help="How many days ahead.")
+@click.option("--start", "start_date", help="First day (YYYY-MM-DD, default today).")
+@click.option("--json", "as_json", is_flag=True, help="Print the full result as JSON.")
+def outlook(place, days, start_date, as_json):
+    """Day-by-day weather prediction (rain, temperature, humidity, wind, alerts) for the
+    coming days, analysed against the place's normal for this time of year."""
+    from weather import chatbot
+    from weather.fast_intent import _format_outlook
+
+    result = chatbot.get_weather_forecast(place, start_date, days)
+    if "error" in result:
+        click.echo(f"Error: {result['error']}", err=True)
+        raise SystemExit(1)
+    click.echo(json.dumps(result, indent=2, ensure_ascii=False) if as_json else _format_outlook(result))
 
 
 @cli.command()
